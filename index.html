@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบติดตามระดับ HbA1c อำเภอกุสุมาลย์</title>
+    
+    <!-- Fonts: Sarabun for Thai support -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- Tailwind CSS (via CDN) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- PapaParse for CSV (พระเอกสำหรับการดึงข้อมูลเร็ว) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.0/papaparse.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Sarabun', 'sans-serif'], // กำหนด Sarabun เป็น Default Sans
+                    },
+                    colors: {
+                        primary: '#0ea5e9',    // Sky blue
+                        success: '#10b981',    // Emerald
+                        warning: '#f59e0b',    // Amber
+                        danger: '#ef4444',     // Red
+                        dark: '#0f172a',       // Slate 900
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            font-family: 'Sarabun', sans-serif; /* บังคับใช้ Sarabun ทั้ง Body */
+            background-color: #f1f5f9;
+        }
+        .card-hover {
+            transition: all 0.3s ease;
+        }
+        .card-hover:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+        }
+        .loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(255,255,255,0.95); /* เพิ่มความทึบนิดหน่อย */
+            z-index: 50;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            backdrop-filter: blur(5px); /* เบลอฉากหลังให้ดูโหลดนุ่มขึ้น */
+        }
+    </style>
+</head>
+<body class="text-slate-800">
+
+    <!-- Loading Screen -->
+    <div id="loading" class="loading-overlay">
+        <div class="relative">
+            <div class="animate-spin rounded-full h-16 w-16 border-t-4 border-b-4 border-primary mb-4"></div>
+            <!-- เพิ่ม Pulse Effect -->
+            <div class="absolute top-0 left-0 h-16 w-16 rounded-full border-4 border-primary opacity-20 animate-ping"></div>
+        </div>
+        <h2 class="text-xl font-bold text-slate-600 mt-4">กำลังประมวลผลข้อมูล...</h2>
+        <p id="loading-text" class="text-sm text-slate-400">เชื่อมต่อ Google Sheets (Fast Mode)</p>
+    </div>
+
+    <!-- Navbar -->
+    <nav class="bg-white shadow-md sticky top-0 z-40">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between h-20">
+                <div class="flex items-center gap-4">
+                    <div class="bg-primary/10 p-2 rounded-lg text-primary">
+                        <i class="fa-solid fa-heart-pulse text-2xl"></i>
+                    </div>
+                    <div>
+                        <h1 class="text-xl font-bold text-slate-800">ระบบติดตามระดับ HbA1c ของผู้ป่วยโรคเบาหวาน</h1>
+                        <p class="text-base text-slate-500">อำเภอกุสุมาลย์ จังหวัดสกลนคร</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-3">
+                    <button onclick="fetchData()" class="p-2 text-slate-400 hover:text-primary transition-colors" title="รีเฟรชข้อมูล">
+                        <i class="fa-solid fa-rotate-right"></i>
+                    </button>
+                    <div class="text-right hidden sm:block">
+                        <p class="text-xs text-slate-400">ข้อมูลล่าสุด</p>
+                        <p id="last-updated" class="text-sm font-medium text-slate-600">-</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        
+        <!-- Filters & Summary Title -->
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
+            <div>
+                <h2 class="text-2xl font-bold text-slate-800">ภาพรวมสถานะสุขภาพ (Dashboard)</h2>
+            </div>
+            <div class="bg-white px-4 py-2 rounded-lg shadow-sm border border-slate-200">
+                <span class="text-sm text-slate-500 mr-2"><i class="fa-regular fa-calendar"></i> ปีงบประมาณ:</span>
+                <span class="font-bold text-primary">2569</span>
+            </div>
+        </div>
+
+        <!-- KPI Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+            <!-- Card 1: Total Patients -->
+            <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-100 card-hover relative overflow-hidden">
+                <div class="absolute right-0 top-0 h-full w-1 bg-primary"></div>
+                <div class="flex justify-between items-start">
+                    <div>
+                        <p class="text-sm font-medium text-slate-500 mb-1">ผู้ป่วยเบาหวานที่ได้ตรวจ HbA1c</p>
+                        <h3 id="kpi-total" class="text-3xl font-bold text-slate-800">0</h3>
+                        <p id="kpi-total-percent" class="text-xs text-slate-400 mt-2">0% ของผู้ป่วยเบาหวานทั้งหมด (3,130 ราย)</p>
+                    </div>
+                    <div class="p-3 bg-blue-50 rounded-lg text-primary">
+                        <i class="fa-solid fa-users text-xl"></i>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Card 2: Controlled (<7) -->
+            <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-100 card-hover relative overflow-hidden">
+                <div class="absolute right-0 top-0 h-full w-1 bg-success"></div>
+                <div class="flex justify-between items-start">
+                    <div>
+                        <p class="text-sm font-medium text-slate-500 mb-1">ผู้ป่วยที่มีผลตรวจ HbA1c < 7.0</p>
+                        <h3 id="kpi-good" class="text-3xl font-bold text-success">0</h3>
+                        <p id="kpi-good-percent" class="text-xs font-medium text-success mt-2">0% ของผู้ป่วยที่ตรวจ HbA1c ทั้งหมด</p>
+                    </div>
+                    <div class="p-3 bg-green-50 rounded-lg text-success">
+                        <i class="fa-solid fa-check-circle text-xl"></i>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Card 3: Mid Range (7.0 - 10.9) -->
+            <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-100 card-hover relative overflow-hidden">
+                <div class="absolute right-0 top-0 h-full w-1 bg-warning"></div>
+                <div class="flex justify-between items-start">
+                    <div>
+                        <p class="text-sm font-medium text-slate-500 mb-1">ผู้ป่วยที่มีผลตรวจ HbA1c 7.0-10.9</p>
+                        <h3 id="kpi-mid" class="text-3xl font-bold text-warning">0</h3>
+                        <p id="kpi-mid-percent" class="text-xs font-medium text-warning mt-2">0% ของผู้ป่วยที่ตรวจ HbA1c ทั้งหมด</p>
+                    </div>
+                    <div class="p-3 bg-orange-50 rounded-lg text-warning">
+                        <i class="fa-solid fa-triangle-exclamation text-xl"></i>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Card 4: High Range (>= 11.0) -->
+            <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-100 card-hover relative overflow-hidden">
+                <div class="absolute right-0 top-0 h-full w-1 bg-rose-600"></div>
+                <div class="flex justify-between items-start">
+                    <div>
+                        <p class="text-sm font-medium text-slate-500 mb-1">ผู้ป่วยที่มีผลตรวจ HbA1c ตั้งแต่ 11.0 ขึ้นไป</p>
+                        <h3 id="kpi-high" class="text-3xl font-bold text-rose-600">0</h3>
+                        <p id="kpi-high-percent" class="text-xs font-medium text-rose-600 mt-2">0% ของผู้ป่วยที่ตรวจ HbA1c ทั้งหมด</p>
+                    </div>
+                    <div class="p-3 bg-rose-50 rounded-lg text-rose-600">
+                        <i class="fa-solid fa-fire text-xl"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Charts Grid -->
+        <div class="grid grid-cols-1 gap-8 mb-8">
+            <!-- Main Bar Chart (Zone Comparison) -->
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-100">
+                <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center">
+                    <i class="fa-solid fa-hospital-user mr-2 text-primary"></i> เปรียบเทียบรายหน่วยบริการ (รพ.สต.)
+                </h3>
+                <div class="relative h-96 w-full">
+                    <canvas id="hospitalChart"></canvas>
+                </div>
+            </div>
+
+            <!-- New Age Chart -->
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-100">
+                <h3 class="text-lg font-bold text-slate-700 mb-4 flex items-center">
+                    <i class="fa-solid fa-people-group mr-2 text-primary"></i> จำแนกตามช่วงอายุ
+                </h3>
+                <div class="relative h-96 w-full">
+                    <canvas id="ageChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- Data Table -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
+            <div class="p-6 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-center gap-4">
+                <h3 class="text-lg font-bold text-slate-700">
+                    <i class="fa-solid fa-table mr-2 text-primary"></i> รายละเอียดข้อมูลรายสถานบริการ
+                </h3>
+                <input type="text" id="searchInput" onkeyup="filterTable()" placeholder="ค้นหา รพ.สต..." class="px-4 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 w-full sm:w-64">
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-slate-50 text-slate-600 text-sm uppercase tracking-wider">
+                            <th class="p-4 font-semibold border-b border-slate-100">ชื่อหน่วยบริการ</th>
+                            <th class="p-4 font-semibold border-b border-slate-100 text-center">ผู้ป่วยตรวจ HbA1c ทั้งหมด</th>
+                            <th class="p-4 font-semibold border-b border-slate-100 text-center text-emerald-600">HBA1C < 7.0</th>
+                            <th class="p-4 font-semibold border-b border-slate-100 text-center text-rose-600">HBA1C ≥ 7.0</th>
+                            <th class="p-4 font-semibold border-b border-slate-100 text-center">ผลงาน</th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-body" class="text-sm text-slate-700 divide-y divide-slate-100">
+                        <!-- Data rows will be inserted here -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="max-w-7xl mx-auto px-4 py-6 text-center text-slate-400 text-sm">
+        <p>&copy; 2026 โรงพยาบาลกุสุมาลย์ จังหวัดสกลนคร</p>
+    </footer>
+
+    <!-- JavaScript Logic -->
+    <script>
+        // --- GLOBAL CONFIGURATION ---
+        // ตั้งค่า Font เริ่มต้นให้ Chart.js เป็น Sarabun
+        Chart.defaults.font.family = "'Sarabun', sans-serif";
+
+        const SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTOuAchFh9CXPzdLlfyV33G5R9va8uWbB-F8UQGHw7t6TPSzH_7RuRMau2JHV9aBAOtTwlT1VhvJr71/pub?gid=0&single=true&output=csv';
+        
+        // --- CHARTS INSTANCES ---
+        let hospitalChartInstance = null;
+        let ageChartInstance = null;
+
+        // --- ZONES CONFIGURATION ---
+        const ZONE_ORDER = [
+            'PCU', 'บ้านบอน', 'ห้วยกอก', 'โพธิไพศาล', 
+            'นาเพียงใหม่', 'แสนพัน', 'หนองบัวสร้าง', 'นอกเขต'
+        ];
+
+        // --- AGE GROUPS CONFIGURATION ---
+        const AGE_GROUPS_LABELS = [
+            'ต่ำกว่า 35 ปี', 
+            '35 - 44 ปี', 
+            '45 - 54 ปี', 
+            '55 - 64 ปี', 
+            '65 ปีขึ้นไป'
+        ];
+
+        // --- MAIN DATA FETCHING (OPTIMIZED: Prioritize Client-Side) ---
+        function fetchData() {
+            const loading = document.getElementById('loading');
+            const loadingText = document.getElementById('loading-text');
+            loading.style.display = 'flex';
+            loadingText.innerText = "กำลังดึงข้อมูล (Fast Fetch)...";
+
+            // เทคนิคเพิ่มความเร็ว:
+            // พยายามดึงข้อมูลตรงผ่าน Client Side (PapaParse) ก่อนเป็นอันดับแรก เพราะเร็วกว่า GAS
+            // หากดึงไม่ได้ (ติด CORS หรือ Network Error) ค่อยวิ่งไปหา GAS Server เป็นทางเลือกสุดท้าย
+
+            Papa.parse(SHEET_URL, {
+                download: true,
+                header: true,
+                skipEmptyLines: true, // ข้ามแถวว่างเพื่อลดการประมวลผล
+                complete: function(results) {
+                    console.log("Client-Side Fetch Success!");
+                    if(results.data && results.data.length > 0) {
+                        processData(results.data);
+                        loading.style.display = 'none';
+                        updateTimestamp();
+                    } else {
+                        console.warn("Data empty, trying Server-Side fallback...");
+                        fetchServerSideGAS(loading);
+                    }
+                },
+                error: function(err) {
+                    console.warn("Client-Side Fetch failed (likely CORS), switching to GAS Server...", err);
+                    loadingText.innerText = "กำลังดึงข้อมูลผ่าน Server...";
+                    fetchServerSideGAS(loading);
+                }
+            });
+        }
+
+        // ฟังก์ชันสำรอง: ดึงผ่าน GAS Server (ช้ากว่าหน่อย แต่ชัวร์ถ้า Client Side ติดปัญหา)
+        function fetchServerSideGAS(loadingElement) {
+            if (typeof google !== 'undefined' && google.script) {
+                google.script.run
+                    .withSuccessHandler(function(dataArray) {
+                        // GAS ส่งข้อมูลมาเป็น Array Array (ไม่มี Header Object)
+                        // ต้องแปลงกลับเป็น Object เพื่อให้เข้ากับ Logic เดิม
+                        const headers = dataArray[0];
+                        const rawData = dataArray.slice(1).map(row => {
+                            let obj = {};
+                            headers.forEach((header, index) => {
+                                obj[header] = row[index];
+                            });
+                            return obj;
+                        });
+                        processData(rawData);
+                        loadingElement.style.display = 'none';
+                        updateTimestamp();
+                    })
+                    .withFailureHandler(function(error) {
+                        console.error("GAS Failed:", error);
+                        useMockData();
+                        loadingElement.style.display = 'none';
+                    })
+                    .getData();
+            } else {
+                console.warn("No GAS environment found. Using Mock Data.");
+                useMockData();
+                loadingElement.style.display = 'none';
+            }
+        }
+
+        // --- MOCK DATA GENERATOR (Fallback สุดท้าย) ---
+        function useMockData() {
+            console.log("Using Mock Data");
+            let mockZoneDataArray = ZONE_ORDER.map(z => {
+                const total = Math.floor(Math.random() * 200) + 50;
+                const good = Math.floor(total * (Math.random() * 0.4 + 0.3));
+                const bad = total - good;
+                const mid = Math.floor(bad * 0.7);
+                const high = bad - mid;
+                return {
+                    hospcode: '-',
+                    hospname: z,
+                    total: total, good: good, bad: bad, mid: mid, high: high
+                };
+            });
+            let mockZoneStats = {};
+            mockZoneDataArray.forEach(item => { mockZoneStats[item.hospname] = item; });
+            let ageStats = {};
+            AGE_GROUPS_LABELS.forEach(a => {
+                    ageStats[a] = { good: Math.floor(Math.random()*40), mid: Math.floor(Math.random()*20), high: Math.floor(Math.random()*10) };
+            });
+            renderDashboard(mockZoneDataArray, true, mockZoneStats, ageStats);
+            
+            const alertDiv = document.createElement('div');
+            alertDiv.className = 'fixed bottom-4 right-4 bg-orange-100 border-l-4 border-orange-500 text-orange-700 p-4 rounded shadow-lg z-50';
+            alertDiv.innerHTML = '<p class="font-bold">Demo Mode</p><p>กำลังแสดงข้อมูลจำลอง (ไม่พบข้อมูลจริง)</p>';
+            document.body.appendChild(alertDiv);
+            setTimeout(() => alertDiv.remove(), 5000);
+        }
+
+        // --- DATA PROCESSING ---
+        function processData(rawData) {
+            const hasNameCol = rawData.length > 0 && (rawData[0]['ชื่อ-สกุล'] !== undefined || rawData[0]['ชื่อ'] !== undefined);
+            
+            let zoneStats = {}; 
+            let ageStats = {}; 
+
+            ZONE_ORDER.forEach(z => {
+                zoneStats[z] = { hospcode: '-', hospname: z, total: 0, good: 0, bad: 0, mid: 0, high: 0 };
+            });
+
+            AGE_GROUPS_LABELS.forEach(a => {
+                ageStats[a] = { good: 0, mid: 0, high: 0 };
+            });
+
+            if (hasNameCol) {
+                console.log("Processing Line List Data...");
+                const findKey = (keywords) => Object.keys(rawData[0]).find(k => keywords.some(kw => k.toLowerCase().includes(kw)));
+                const hba1cKey = findKey(['hba1c', 'ผล', 'result']);
+                const tambonKey = findKey(['tambon', 'ตำบล', 'tmbpart']);
+                const mooKey = findKey(['moo', 'หมู่', 'moopart']);
+                const amphurKey = findKey(['amphur', 'อำเภอ', 'amppart']);
+                const ageKey = Object.keys(rawData[0]).find(k => k.includes('อายุ'));
+
+                rawData.forEach(row => {
+                    const name = row['ชื่อ-สกุล'] || row['ชื่อ'] || '';
+                    if (!name) return;
+
+                    const monthKeywords = ['ตุลา', 'พฤศจิกา', 'ธันวา', 'มกรา', 'กุมภา', 'มีนา', 'เมษา', 'พฤษภา', 'มิถุนา', 'กรกฎา', 'สิงหา', 'กันยา'];
+                    let latestVal = null;
+                    for (let i = monthKeywords.length - 1; i >= 0; i--) {
+                        const colKey = Object.keys(row).find(k => k.includes(monthKeywords[i]));
+                        if (colKey && row[colKey] && row[colKey].trim() !== '') {
+                            const parsedVal = parseFloat(row[colKey]);
+                            if (!isNaN(parsedVal)) { latestVal = parsedVal; break; }
+                        }
+                    }
+                    if (latestVal === null && hba1cKey) {
+                        const val = parseFloat(row[hba1cKey]);
+                        if (!isNaN(val)) latestVal = val;
+                    }
+
+                    const amp = (row[amphurKey] || '').toString().trim();
+                    const tmb = (row[tambonKey] || '').toString().trim();
+                    const moo = parseInt((row[mooKey] || '0').replace(/\D/g, ''));
+                    let zone = identifyZone(amp, tmb, moo);
+
+                    if (zoneStats[zone]) {
+                        zoneStats[zone].total += 1;
+                        if (latestVal !== null) {
+                            if (latestVal < 7.0) zoneStats[zone].good += 1;
+                            else {
+                                zoneStats[zone].bad += 1; 
+                                if (latestVal <= 10.9) zoneStats[zone].mid += 1;
+                                if (latestVal >= 11.0) zoneStats[zone].high += 1;
+                            }
+                        } else {
+                             zoneStats[zone].bad += 1; 
+                        }
+                    }
+
+                    if (latestVal !== null && ageKey && row[ageKey]) {
+                        const ageStr = row[ageKey].toString().replace(/[^\d]/g, '');
+                        const age = parseInt(ageStr);
+                        if (!isNaN(age)) {
+                            let ageLabel = '';
+                            if (age < 35) ageLabel = AGE_GROUPS_LABELS[0];
+                            else if (age >= 35 && age <= 44) ageLabel = AGE_GROUPS_LABELS[1];
+                            else if (age >= 45 && age <= 54) ageLabel = AGE_GROUPS_LABELS[2];
+                            else if (age >= 55 && age <= 64) ageLabel = AGE_GROUPS_LABELS[3];
+                            else if (age >= 65) ageLabel = AGE_GROUPS_LABELS[4];
+
+                            if (ageLabel && ageStats[ageLabel]) {
+                                if (latestVal < 7.0) ageStats[ageLabel].good += 1;
+                                else if (latestVal <= 10.9) ageStats[ageLabel].mid += 1;
+                                else ageStats[ageLabel].high += 1;
+                            }
+                        }
+                    }
+                });
+                const zoneDataArray = Object.values(zoneStats);
+                renderDashboard(zoneDataArray, false, zoneStats, ageStats);
+            } else {
+                 useMockData();
+            }
+        }
+
+        function identifyZone(amp, tmb, moo) {
+            if (amp && !amp.includes('กุสุมาลย์')) return 'นอกเขต';
+            if (tmb.includes('กุสุมาลย์')) return 'PCU';
+            if (tmb.includes('นาโพธิ์')) return 'บ้านบอน';
+            if (tmb.includes('นาเพียง')) return 'นาเพียงใหม่';
+            if (tmb.includes('โพธิไพศาล')) {
+                if ([2, 4, 5, 6, 8, 11, 13, 15, 16].includes(moo)) return 'ห้วยกอก';
+                if ([1, 3, 7, 9, 10, 12, 14, 17].includes(moo)) return 'โพธิไพศาล';
+                return 'โพธิไพศาล';
+            }
+            if (tmb.includes('อุ่มจาน')) {
+                if ([1, 2, 5, 6, 10, 11, 13, 14, 15, 16, 17].includes(moo)) return 'แสนพัน';
+                if ([3, 4, 7, 8, 9, 12].includes(moo)) return 'หนองบัวสร้าง';
+                return 'แสนพัน';
+            }
+            return 'นอกเขต';
+        }
+
+        // --- RENDER UI ---
+        function renderDashboard(hospitalData, isMock, zoneData, ageData) {
+            let totalPatients = 0, totalGood = 0, totalBad = 0, totalMid = 0, totalHigh = 0;
+
+            hospitalData.forEach(item => {
+                totalPatients += item.total;
+                totalGood += item.good;
+                totalBad += item.bad;
+                totalMid += (item.mid || 0);
+                totalHigh += (item.high || 0);
+            });
+
+            const pGood = totalPatients > 0 ? ((totalGood / totalPatients) * 100).toFixed(1) : "0.0";
+            const pMid = totalPatients > 0 ? ((totalMid / totalPatients) * 100).toFixed(1) : "0.0";
+            const pHigh = totalPatients > 0 ? ((totalHigh / totalPatients) * 100).toFixed(1) : "0.0";
+
+            animateValue("kpi-total", 0, totalPatients, 1000);
+            animateValue("kpi-good", 0, totalGood, 1000);
+            animateValue("kpi-mid", 0, totalMid, 1000);
+            animateValue("kpi-high", 0, totalHigh, 1000);
+
+            const totalTarget = 3130;
+            const pTotal = ((totalPatients / totalTarget) * 100).toFixed(1);
+            document.getElementById('kpi-total-percent').innerText = `${pTotal}% ของผู้ป่วยเบาหวานทั้งหมด (3,130 ราย)`;
+
+            document.getElementById('kpi-good-percent').innerText = `${pGood}% ของผู้ป่วยที่ตรวจ HbA1c ทั้งหมด`;
+            document.getElementById('kpi-mid-percent').innerText = `${pMid}% ของผู้ป่วยที่ตรวจ HbA1c ทั้งหมด`;
+            document.getElementById('kpi-high-percent').innerText = `${pHigh}% ของผู้ป่วยที่ตรวจ HbA1c ทั้งหมด`;
+
+            const tbody = document.getElementById('table-body');
+            tbody.innerHTML = '';
+            
+            ZONE_ORDER.forEach(zoneName => {
+                const item = zoneData[zoneName] || { hospname: zoneName, total: 0, good: 0, bad: 0 };
+                const percent = item.total > 0 ? ((item.good / item.total) * 100).toFixed(1) : "0.0";
+                const pVal = parseFloat(percent);
+
+                let percentClass = "bg-rose-100 text-rose-700 border border-rose-200"; 
+                if(pVal >= 70.0) {
+                    percentClass = "bg-emerald-100 text-emerald-700 border border-emerald-200";
+                } else if(pVal >= 50.0) {
+                    percentClass = "bg-amber-100 text-amber-700 border border-amber-200";
+                }
+
+                const row = `
+                    <tr class="hover:bg-slate-50 transition-colors border-b border-slate-100">
+                        <td class="p-4 font-medium text-slate-700">${item.hospname}</td>
+                        <td class="p-4 text-center">${item.total.toLocaleString()}</td>
+                        <td class="p-4 text-center text-emerald-600 font-semibold">${item.good.toLocaleString()}</td>
+                        <td class="p-4 text-center text-rose-500">${item.bad.toLocaleString()}</td>
+                        <td class="p-4 text-center">
+                            <span class="inline-block px-3 py-1 rounded-full text-xs font-bold ${percentClass} min-w-[60px]">${percent}%</span>
+                        </td>
+                    </tr>`;
+                tbody.innerHTML += row;
+            });
+
+            let totalPercentClass = "bg-rose-100 text-rose-700 border border-rose-200";
+            const totalPVal = parseFloat(pGood);
+            if(totalPVal >= 70.0) totalPercentClass = "bg-emerald-100 text-emerald-700 border border-emerald-200";
+            else if(totalPVal >= 50.0) totalPercentClass = "bg-amber-100 text-amber-700 border border-amber-200";
+
+            const totalRow = `
+                <tr class="bg-slate-100 font-bold border-t-2 border-slate-200">
+                    <td class="p-4 text-slate-800">รวมทั้งหมด</td>
+                    <td class="p-4 text-center text-slate-800">${totalPatients.toLocaleString()}</td>
+                    <td class="p-4 text-center text-emerald-700">${totalGood.toLocaleString()}</td>
+                    <td class="p-4 text-center text-rose-700">${totalBad.toLocaleString()}</td>
+                    <td class="p-4 text-center">
+                        <span class="inline-block px-3 py-1 rounded-full text-xs font-bold ${totalPercentClass} min-w-[60px]">${pGood}%</span>
+                    </td>
+                </tr>`;
+            tbody.innerHTML += totalRow;
+
+            renderCharts(hospitalData, zoneData, ageData);
+        }
+
+        function renderCharts(hospitalData, zoneData, ageData) {
+            if(hospitalChartInstance) hospitalChartInstance.destroy();
+            if(ageChartInstance) ageChartInstance.destroy();
+
+            const topLabelPlugin = {
+                id: 'topLabels',
+                afterDatasetsDraw(chart, args, options) {
+                    const { ctx, scales: { x, y } } = chart;
+                    chart.data.labels.forEach((label, index) => {
+                        let total = 0;
+                        chart.data.datasets.forEach((dataset, i) => {
+                            if (chart.isDatasetVisible(i)) {
+                                total += Number(dataset.data[index]) || 0;
+                            }
+                        });
+                        if (total > 0) {
+                            const xPos = x.getPixelForValue(index);
+                            const yPos = y.getPixelForValue(total);
+                            ctx.save();
+                            ctx.font = 'bold 16px Sarabun, sans-serif'; 
+                            ctx.fillStyle = 'black'; 
+                            ctx.textAlign = 'center';
+                            ctx.textBaseline = 'bottom';
+                            ctx.fillText(total, xPos, yPos - 5);
+                            ctx.restore();
+                        }
+                    });
+                }
+            };
+
+            const commonOptions = {
+                responsive: true,
+                maintainAspectRatio: false,
+                barPercentage: 0.5,
+                categoryPercentage: 0.8,
+                maxBarThickness: 50,
+                layout: { padding: { top: 30 } },
+                plugins: {
+                    legend: { position: 'top' },
+                    tooltip: { mode: 'index', intersect: false }
+                },
+                scales: {
+                    x: { stacked: true },
+                    y: { stacked: true, beginAtZero: true }
+                }
+            };
+
+            const zoneLabels = ZONE_ORDER;
+            const zoneGood = zoneLabels.map(z => zoneData[z] ? zoneData[z].good : 0);
+            const zoneMid = zoneLabels.map(z => zoneData[z] ? zoneData[z].mid : 0);
+            const zoneHigh = zoneLabels.map(z => zoneData[z] ? zoneData[z].high : 0);
+            
+            const ctxBar = document.getElementById('hospitalChart').getContext('2d');
+            hospitalChartInstance = new Chart(ctxBar, {
+                type: 'bar',
+                data: {
+                    labels: zoneLabels,
+                    datasets: [
+                        { label: 'HbA1c < 7', data: zoneGood, backgroundColor: '#10b981', stack: 'Stack 0' },
+                        { label: 'HbA1c 7-10.9', data: zoneMid, backgroundColor: '#f59e0b', stack: 'Stack 0' },
+                        { label: 'HbA1c ≥ 11', data: zoneHigh, backgroundColor: '#ef4444', stack: 'Stack 0' }
+                    ]
+                },
+                options: commonOptions,
+                plugins: [topLabelPlugin]
+            });
+
+            if (ageData) {
+                const ageLabels = AGE_GROUPS_LABELS;
+                const ageGood = ageLabels.map(a => ageData[a] ? ageData[a].good : 0);
+                const ageMid = ageLabels.map(a => ageData[a] ? ageData[a].mid : 0);
+                const ageHigh = ageLabels.map(a => ageData[a] ? ageData[a].high : 0);
+
+                const ctxAge = document.getElementById('ageChart').getContext('2d');
+                ageChartInstance = new Chart(ctxAge, {
+                    type: 'bar',
+                    data: {
+                        labels: ageLabels,
+                        datasets: [
+                            { label: 'HbA1c < 7', data: ageGood, backgroundColor: '#10b981', stack: 'Stack 0' },
+                            { label: 'HbA1c 7-10.9', data: ageMid, backgroundColor: '#f59e0b', stack: 'Stack 0' },
+                            { label: 'HbA1c ≥ 11', data: ageHigh, backgroundColor: '#ef4444', stack: 'Stack 0' }
+                        ]
+                    },
+                    options: commonOptions,
+                    plugins: [topLabelPlugin]
+                });
+            }
+        }
+
+        // --- UTILITIES ---
+        function updateTimestamp() {
+            const now = new Date();
+            document.getElementById('last-updated').innerText = now.toLocaleDateString('th-TH', {
+                year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+            });
+        }
+        function animateValue(id, start, end, duration) {
+            if (start === end) { document.getElementById(id).innerHTML = end.toLocaleString(); return; }
+            const range = end - start;
+            let current = start;
+            const increment = end > start ? 1 : -1;
+            const stepTime = Math.abs(Math.floor(duration / range));
+            const obj = document.getElementById(id);
+            const fastStep = range > 100 ? Math.ceil(range / 50) : 1;
+            const timer = setInterval(function() {
+                current += fastStep;
+                if ((increment > 0 && current >= end) || (increment < 0 && current <= end)) {
+                    current = end;
+                    clearInterval(timer);
+                }
+                obj.innerHTML = current.toLocaleString();
+            }, stepTime > 10 ? 10 : stepTime);
+        }
+        function filterTable() {
+            const input = document.getElementById("searchInput");
+            const filter = input.value.toUpperCase();
+            const tr = document.getElementById("table-body").getElementsByTagName("tr");
+            for (let i = 0; i < tr.length; i++) {
+                const td = tr[i].getElementsByTagName("td")[0];
+                if (td) {
+                    tr[i].style.display = (td.textContent || td.innerText).toUpperCase().indexOf(filter) > -1 ? "" : "none";
+                }       
+            }
+        }
+        
+        // --- INIT ---
+        window.onload = function() {
+            fetchData();
+        };
+    </script>
+</body>
+</html>
